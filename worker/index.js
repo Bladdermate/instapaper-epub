@@ -49,6 +49,28 @@ async function instapaperMessage(response) {
   }
 }
 
+// Instapaper's lead image (metadata.thumbnail) is often left out of the parsed
+// body. Show it at the top of the text, after the article's own title if it has
+// one, unless the body already has the same image (compared without query or hash).
+function imageKey(url) {
+  try {
+    const u = new URL(url);
+    return u.host + u.pathname;
+  } catch (e) {
+    return url;
+  }
+}
+
+export function addLeadImage(text, thumbnail) {
+  if (!/^https?:/.test(thumbnail)) return;
+  const key = imageKey(thumbnail);
+  if (text.images.some((img) => imageKey(img.url) === key)) return;
+  text.images.push({ url: thumbnail, alt: '' });
+  const marker = '\u0001' + (text.images.length - 1) + 'b\u0001';
+  const end = text.hasTitle ? text.body.indexOf('</h1>') : -1;
+  text.body = end >= 0 ? text.body.slice(0, end + 5) + marker + text.body.slice(end + 5) : marker + text.body;
+}
+
 export async function convert(request) {
   const url = new URL(request.url);
   if (url.pathname === '/events/exit') {
@@ -84,9 +106,10 @@ export async function convert(request) {
     images: true,
     baseUrl: query.url,
   });
+  const thumbnail = (parsed.metadata && parsed.metadata.thumbnail) || '';
+  addLeadImage(text, thumbnail);
   const { files, stats } = await fetchImages(text.images, query.url);
   // The cover: Instapaper's lead image, else the first image the article keeps.
-  const thumbnail = (parsed.metadata && parsed.metadata.thumbnail) || '';
   const firstKept = files.findIndex(Boolean);
   const coverUrl = /^https?:/.test(thumbnail) ? thumbnail : firstKept >= 0 ? text.images[firstKept].url : '';
   const cover = coverUrl ? await fetchCover(coverUrl, query.url) : null;
